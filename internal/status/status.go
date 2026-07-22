@@ -1,81 +1,113 @@
 package status
 
 import (
-	"errors"
+	"context"
 	"fmt"
-	"strings"
+	"os"
+	"os/signal"
 	"time"
 
-	"syswatch/internal/collector"
-)
+	"github.com/pterm/pterm"
 
-const (
-	colorReset = "\033[0m"
-	colorBold  = "\033[1m"
-	colorDim   = "\033[2m"
-	colorGreen = "\033[32m"
-	colorAmber = "\033[33m"
-	colorRed   = "\033[31m"
-	colorCyan  = "\033[36m"
+	"github.com/Kshitij-2412/syswatch/internal/collector"
 )
 
 func Print() error {
 	snapshot, err := collector.ReadSnapshot()
 	if err != nil {
-		if errors.Is(err, collector.ErrUnsupportedOS) {
-			return errors.New("syswatch currently supports Linux and macOS")
-		}
 		return err
 	}
 
-	fmt.Println(colorBold + "syswatch status" + colorReset)
-	fmt.Println("┌──────────────┬────────────────────────┬──────────────────────────┐")
-	fmt.Println("│ Metric       │ Usage                  │ Details                  │")
-	fmt.Println("├──────────────┼────────────────────────┼──────────────────────────┤")
-	fmt.Printf("│ %-12s │ %s │ %-24s │\n", "CPU", usageCell(snapshot.CPUPercent), "busy now")
-	fmt.Printf("│ %-12s │ %s │ %-24s │\n", "Memory", usageCell(snapshot.MemoryPercent), memoryDetail(snapshot))
-	fmt.Println("├──────────────┼────────────────────────┼──────────────────────────┤")
-	fmt.Printf("│ %-12s │ %-22s │ %-24s │\n", "Load 1 min", loadPart(snapshot.LoadAverage, 0), loadDetail(snapshot, "avg last 1 min"))
-	fmt.Printf("│ %-12s │ %-22s │ %-24s │\n", "Load 5 min", loadPart(snapshot.LoadAverage, 1), loadDetail(snapshot, "avg last 5 min"))
-	fmt.Printf("│ %-12s │ %-22s │ %-24s │\n", "Load 15 min", loadPart(snapshot.LoadAverage, 2), loadDetail(snapshot, "avg last 15 min"))
-	fmt.Printf("│ %-12s │ %-22s │ %-24s │\n", "Uptime", formatDuration(snapshot.Uptime), "since restart")
-	fmt.Println("└──────────────┴────────────────────────┴──────────────────────────┘")
+	output, err := render(snapshot, false)
+	if err != nil {
+		return err
+	}
 
+	pterm.Println(output)
 	return nil
 }
 
+func Watch(interval time.Duration) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	area, err := pterm.DefaultArea.Start()
+	if err != nil {
+		return err
+	}
+	defer area.Stop()
+
+	for {
+		snapshot, err := collector.ReadSnapshot()
+		if err != nil {
+			return err
+		}
+
+		output, err := render(snapshot, true)
+		if err != nil {
+			return err
+		}
+		area.Update(output)
+
+		select {
+		case <-ctx.Done():
+			pterm.Println()
+			pterm.Info.Println("stopped live status")
+			return nil
+		case <-time.After(interval):
+		}
+	}
+}
+
+func render(snapshot collector.Snapshot, live bool) (string, error) {
+	title := "current system snapshot"
+	if live {
+		title = "live system snapshot · refresh 2s · press Ctrl+C to stop"
+	}
+
+	header := pterm.DefaultBox.
+		WithTitle("syswatch status").
+		WithTitleTopCenter().
+		WithBoxStyle(pterm.NewStyle(pterm.FgCyan)).
+		WithLeftPadding(2).
+		WithRightPadding(2).
+		Sprint(title)
+
+	data := pterm.TableData{
+		{"Metric", "Usage", "Details"},
+		{"CPU", usageCell(snapshot.CPUPercent), "busy now"},
+		{"Memory", usageCell(snapshot.MemoryPercent), fmt.Sprintf("%s / %s", formatBytes(snapshot.MemoryUsed), formatBytes(snapshot.MemoryTotal))},
+		{"Disk " + snapshot.Disk.MountPoint, usageCell(snapshot.Disk.Percent), fmt.Sprintf("%s / %s", formatBytes(snapshot.Disk.Used), formatBytes(snapshot.Disk.Total))},
+		{"Load 1 min", fmt.Sprintf("%.2f", snapshot.LoadAverage.OneMinute), fmt.Sprintf("avg last 1 min, %d CPUs", snapshot.LogicalCPUs)},
+		{"Load 5 min", fmt.Sprintf("%.2f", snapshot.LoadAverage.FiveMinutes), fmt.Sprintf("avg last 5 min, %d CPUs", snapshot.LogicalCPUs)},
+		{"Load 15 min", fmt.Sprintf("%.2f", snapshot.LoadAverage.FifteenMinutes), fmt.Sprintf("avg last 15 min, %d CPUs", snapshot.LogicalCPUs)},
+		{"Uptime", formatDuration(snapshot.Uptime), "since restart"},
+	}
+
+	table, err := pterm.DefaultTable.WithHasHeader().WithBoxed().WithData(data).Srender()
+	if err != nil {
+		return "", err
+	}
+
+	return header + "\n\n" + table, nil
+}
+
 func usageCell(percent float64) string {
-	return fmt.Sprintf("%s %s     ", colorForPercent(percent, bar(percent)), percentText(percent))
+	return fmt.Sprintf("%s %s", colorForPercent(percent, bar(percent)), percentText(percent))
 }
 
 func percentText(percent float64) string {
 	return fmt.Sprintf("%5.1f%%", percent)
 }
 
-func memoryDetail(snapshot collector.Snapshot) string {
-	return fmt.Sprintf("%s / %s", formatBytes(snapshot.MemoryUsed), formatBytes(snapshot.MemoryTotal))
-}
-
-func loadPart(loadAverage string, index int) string {
-	parts := strings.Fields(loadAverage)
-	if index >= len(parts) {
-		return "-"
-	}
-	return parts[index]
-}
-
-func loadDetail(snapshot collector.Snapshot, label string) string {
-	return fmt.Sprintf("%s, %d CPUs", label, snapshot.LogicalCPUs)
-}
-
 func colorForPercent(percent float64, text string) string {
-	color := colorGreen
+	style := pterm.NewStyle(pterm.FgGreen)
 	if percent >= 85 {
-		color = colorRed
+		style = pterm.NewStyle(pterm.FgRed)
 	} else if percent >= 70 {
-		color = colorAmber
+		style = pterm.NewStyle(pterm.FgYellow)
 	}
-	return color + text + colorReset
+	return style.Sprint(text)
 }
 
 func formatBytes(bytes uint64) string {
@@ -84,7 +116,7 @@ func formatBytes(bytes uint64) string {
 }
 
 func bar(percent float64) string {
-	const width = 10
+	const width = 12
 
 	filled := int(percent / 100 * width)
 	if filled < 0 {
