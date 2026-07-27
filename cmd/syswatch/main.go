@@ -12,6 +12,7 @@ import (
 	"github.com/Kshitij-2412/syswatch/internal/network"
 	"github.com/Kshitij-2412/syswatch/internal/processes"
 	"github.com/Kshitij-2412/syswatch/internal/status"
+	"github.com/Kshitij-2412/syswatch/internal/systemd"
 )
 
 const appName = "syswatch"
@@ -39,6 +40,12 @@ func main() {
 			return
 		case "doctor", "doc":
 			if err := runDoctor(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, "syswatch:", err)
+				os.Exit(1)
+			}
+			return
+		case "systemd", "services":
+			if err := runSystemd(os.Args[2:]); err != nil {
 				fmt.Fprintln(os.Stderr, "syswatch:", err)
 				os.Exit(1)
 			}
@@ -176,6 +183,41 @@ func runDoctor(args []string) error {
 	return doctor.Print()
 }
 
+func runSystemd(args []string) error {
+	options := systemd.Options{Limit: 20}
+	watch := false
+
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--failed":
+			options.FailedOnly = true
+		case "--limit":
+			if i+1 >= len(args) {
+				return fmt.Errorf("--limit needs a number")
+			}
+			i++
+			limit, err := strconv.Atoi(args[i])
+			if err != nil || limit <= 0 {
+				return fmt.Errorf("--limit must be a positive number")
+			}
+			options.Limit = limit
+		case "--watch", "-w":
+			watch = true
+		case "help", "-h", "--help":
+			printSystemdHelp()
+			return nil
+		default:
+			return fmt.Errorf("unknown systemd option %q", args[i])
+		}
+	}
+
+	if watch {
+		return systemd.Watch(options, 2*time.Second)
+	}
+
+	return systemd.Print(options)
+}
+
 func runDocker(args []string) error {
 	options := docker.Options{SortBy: "cpu", Limit: 10}
 	watch := false
@@ -253,6 +295,8 @@ func printHelp() {
 	fmt.Println("  net          Alias for network")
 	fmt.Println("  doctor       Show health signals and next steps")
 	fmt.Println("  doc          Alias for doctor")
+	fmt.Println("  systemd      Show Linux systemd service state")
+	fmt.Println("  services     Alias for systemd")
 	fmt.Println("  docker       Show running container resource usage")
 	fmt.Println("  containers   Alias for docker")
 	fmt.Println("  explain      Explain metrics, sources, and how to read them")
@@ -268,8 +312,9 @@ func printHelp() {
 	fmt.Println("  syswatch net --interface en0")
 	fmt.Println("  syswatch doctor")
 	fmt.Println("  syswatch doctor --watch")
+	fmt.Println("  syswatch systemd --failed")
 	fmt.Println("  syswatch docker --sort cpu --watch")
-	fmt.Println("  syswatch explain docker")
+	fmt.Println("  syswatch explain systemd")
 	fmt.Println()
 	fmt.Println("Run `syswatch <command> --help` for command-specific options.")
 }
@@ -345,6 +390,27 @@ func printDoctorHelp() {
 	fmt.Println("  syswatch explain load")
 }
 
+func printSystemdHelp() {
+	fmt.Println("syswatch systemd - Linux service state")
+	fmt.Println()
+	fmt.Println("Usage:")
+	fmt.Println("  syswatch systemd [options]")
+	fmt.Println("  syswatch services [options]")
+	fmt.Println()
+	fmt.Println("Options:")
+	fmt.Println("  --failed          Show failed services only")
+	fmt.Println("  --limit <number>  Number of services to show (default: 20)")
+	fmt.Println("  -w, --watch       Refresh the same systemd view every 2 seconds")
+	fmt.Println("  -h, --help        Show systemd help")
+	fmt.Println()
+	fmt.Println("Examples:")
+	fmt.Println("  syswatch systemd")
+	fmt.Println("  syswatch systemd --failed")
+	fmt.Println("  syswatch systemd --limit 50")
+	fmt.Println("  syswatch services --failed --watch")
+	fmt.Println("  syswatch explain systemd")
+}
+
 func printDockerHelp() {
 	fmt.Println("syswatch docker - running container resource usage")
 	fmt.Println()
@@ -385,4 +451,5 @@ func printExplainHelp() {
 	fmt.Println("  syswatch explain load")
 	fmt.Println("  syswatch explain network")
 	fmt.Println("  syswatch explain docker")
+	fmt.Println("  syswatch explain systemd")
 }

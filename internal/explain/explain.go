@@ -121,6 +121,24 @@ var topics = map[string]Topic{
 			{Title: "Useful next command", Lines: []string{"syswatch processes --sort cpu", "syswatch processes --sort memory --watch"}},
 		},
 	},
+	"systemd": {
+		Name:    "systemd",
+		Summary: "Systemd view shows Linux service units and whether they are active, inactive, or failed.",
+		Sections: []Section{
+			{Title: "How to read it", Lines: []string{
+				"A service unit is a background program managed by systemd, such as ssh.service or docker.service.",
+				"active means systemd considers the service running or completed successfully.",
+				"failed means systemd tried to run the service and it exited with an error.",
+				"inactive means the service is installed or known, but not currently running.",
+			}},
+			{Title: "Where it comes from", Lines: []string{
+				"syswatch reads systemctl list-units --type=service.",
+				"systemctl talks to the systemd manager over the system bus.",
+				"Reading service state usually does not need root; restarting or changing services is different.",
+			}},
+			{Title: "Useful next command", Lines: []string{"syswatch systemd --failed", "syswatch systemd --watch"}},
+		},
+	},
 	"docker": {
 		Name:    "docker",
 		Summary: "Docker view shows resource usage for running containers through Docker's own stats output.",
